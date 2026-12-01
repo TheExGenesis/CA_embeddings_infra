@@ -130,6 +130,7 @@ export interface LanceDbConfig {
   optimizeAfterRows: number;
   optimizeAfterMutations: number;
   optimizeRetainHours: number;
+  optimizeMinFreeGiB: number;
 }
 
 export interface TweetClickHouseConfig {

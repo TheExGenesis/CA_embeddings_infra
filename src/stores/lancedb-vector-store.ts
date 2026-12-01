@@ -1,3 +1,4 @@
+import { statfs } from 'node:fs/promises';
 import * as lancedb from '@lancedb/lancedb';
 import type { Connection, Table } from '@lancedb/lancedb';
 import type { IVectorStore } from '../interfaces/vector-store.interface.js';
@@ -170,6 +171,7 @@ export class LanceDbVectorStore implements IVectorStore {
   private readonly optimizeAfterRows: number;
   private readonly optimizeAfterMutations: number;
   private readonly optimizeRetainMs: number;
+  private readonly optimizeMinFreeGiB: number;
   private readonly tweets: TweetClickHouseStore;
   private connection?: Connection;
   private table?: Table;
@@ -177,6 +179,7 @@ export class LanceDbVectorStore implements IVectorStore {
   private scalarModifiedRows = 0;
   private mutationOperations = 0;
   private optimizePromise?: Promise<void>;
+  private lowDiskLogged = false;
   private scalarIndexRefreshPromise?: Promise<void>;
 
   constructor(config: DatabaseConfig) {
@@ -193,6 +196,7 @@ export class LanceDbVectorStore implements IVectorStore {
     this.optimizeAfterRows = Math.max(1, Math.floor(config.lancedb.optimizeAfterRows));
     this.optimizeAfterMutations = Math.max(1, Math.floor(config.lancedb.optimizeAfterMutations));
     this.optimizeRetainMs = Math.max(0, config.lancedb.optimizeRetainHours) * 3_600_000;
+    this.optimizeMinFreeGiB = config.lancedb.optimizeMinFreeGiB;
     this.tweets = new TweetClickHouseStore(config);
   }
 
@@ -295,11 +299,29 @@ export class LanceDbVectorStore implements IVectorStore {
     }
   }
 
+  // Space this process can use, which excludes the blocks reserved for root.
+  private async freeDiskGiB(): Promise<number> {
+    if (this.optimizeMinFreeGiB === 0 || this.uri.includes('://')) return Infinity;
+    const { bavail, bsize } = await statfs(this.uri);
+    return (bavail * bsize) / 1024 ** 3;
+  }
+
   private async optimizeInBackground(): Promise<void> {
     const logger = createContextLogger({ operation: 'optimize', store: 'lancedb' });
     const rowsAtStart = this.modifiedRows;
     const operationsAtStart = this.mutationOperations;
     try {
+      const freeGiB = await this.freeDiskGiB();
+      if (freeGiB < this.optimizeMinFreeGiB) {
+        // Keep the backlog so a later mutation retries once space is freed.
+        lanceDbOptimizeTotal.inc({ status: 'skipped_low_disk' });
+        if (!this.lowDiskLogged) {
+          logger.error({ freeGiB, minFreeGiB: this.optimizeMinFreeGiB }, 'LanceDB optimize skipped: not enough free disk space');
+          this.lowDiskLogged = true;
+        }
+        return;
+      }
+      this.lowDiskLogged = false;
       await this.currentTable().optimize({ cleanupOlderThan: new Date(Date.now() - this.optimizeRetainMs) });
       this.modifiedRows = Math.max(0, this.modifiedRows - rowsAtStart);
       this.mutationOperations = Math.max(0, this.mutationOperations - operationsAtStart);

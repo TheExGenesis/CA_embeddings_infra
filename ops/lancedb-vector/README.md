@@ -25,9 +25,16 @@ vector index and receives no vector writes.
 - Inserts and deletes: LanceDB only
 - Index maintenance: background `optimize()` after 100,000 modified rows or
   1,000 mutation operations, then deletes versions older than
-  `LANCEDB_OPTIMIZE_RETAIN_HOURS` (default 24). Each optimize can write a
-  new full IVF-RQ generation of several GiB, so LanceDB's 7-day default
-  filled the production disk.
+  `LANCEDB_OPTIMIZE_RETAIN_HOURS` (default 1). LanceDB 0.37.1 compacts (which
+  can copy the indexes), then deletes old versions, then updates the indexes
+  (a second copy). In production that is about 7 GiB per optimize, and a burst
+  can run one every 7 to 10 minutes. On 2026-11-18 the 24-hour setting filled
+  the disk. Compaction then failed, so cleanup never ran.
+- Disk check: an optimize does not start with less than
+  `LANCEDB_OPTIMIZE_MIN_FREE_GIB` (default 30) free. It logs an error, counts
+  `lancedb_optimize_total{status="skipped_low_disk"}` and keeps the backlog. The
+  next mutation tries again. Nothing is freed automatically while it is
+  skipping, so alert on this metric and on free disk space.
 - Concurrency: exactly one writable API container may mount the local database
 
 Set:
@@ -43,7 +50,8 @@ TWEET_CLICKHOUSE_URL=http://127.0.0.1:18123
 TWEET_CLICKHOUSE_DATABASE=community_archive
 LANCEDB_OPTIMIZE_AFTER_ROWS=50000
 LANCEDB_OPTIMIZE_AFTER_MUTATIONS=1000
-LANCEDB_OPTIMIZE_RETAIN_HOURS=24
+LANCEDB_OPTIMIZE_RETAIN_HOURS=1
+LANCEDB_OPTIMIZE_MIN_FREE_GIB=30
 ```
 
 Use a read-only ClickHouse account for the `TWEET_CLICKHOUSE_*` settings. Mount

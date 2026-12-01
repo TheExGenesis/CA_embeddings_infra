@@ -226,7 +226,8 @@ GET /metrics             # Prometheus metrics
 | `LANCEDB_AUTO_OPTIMIZE` | `true` | Run automatic compaction/index maintenance after mutation thresholds |
 | `LANCEDB_OPTIMIZE_AFTER_ROWS` | `100000` | Modified-row threshold for background optimize |
 | `LANCEDB_OPTIMIZE_AFTER_MUTATIONS` | `1000` | Mutation-operation threshold for background optimize |
-| `LANCEDB_OPTIMIZE_RETAIN_HOURS` | `24` | Superseded versions kept after background optimize; each optimize can write a full new vector-index generation |
+| `LANCEDB_OPTIMIZE_RETAIN_HOURS` | `1` | Hours to keep superseded versions after a background optimize; each optimize can write two full index copies |
+| `LANCEDB_OPTIMIZE_MIN_FREE_GIB` | `30` | Skip an optimize when less space (GiB) is free on the database disk; `0` turns the check off. Remote URIs are not checked |
 | `TWEET_CLICKHOUSE_URL` | `http://localhost:18123` | Read-only canonical tweet ClickHouse endpoint |
 | `TWEET_CLICKHOUSE_USER` | `default` | Canonical tweet ClickHouse user |
 | `TWEET_CLICKHOUSE_PASSWORD` | - | Canonical tweet ClickHouse password |

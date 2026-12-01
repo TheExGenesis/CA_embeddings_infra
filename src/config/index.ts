@@ -40,9 +40,12 @@ const envSchema = z.object({
   LANCEDB_OPTIMIZE_AFTER_ROWS: z.string().default('100000').transform(Number),
   LANCEDB_OPTIMIZE_AFTER_MUTATIONS: z.string().default('1000').transform(Number),
   // Superseded versions kept after a background optimize. Each optimize can
-  // write a new full vector-index generation, so LanceDB's 7-day default
-  // retains several copies of the index on disk.
-  LANCEDB_OPTIMIZE_RETAIN_HOURS: z.string().default('24').transform(Number),
+  // write two full index copies, and bursts can run one every few minutes, so
+  // a long retention can fill the disk.
+  LANCEDB_OPTIMIZE_RETAIN_HOURS: z.string().default('1').transform(Number),
+  // Free space (GiB) required to start an optimize. Optimize compacts before
+  // it deletes old versions, so on a full disk it fails before freeing space.
+  LANCEDB_OPTIMIZE_MIN_FREE_GIB: z.coerce.number().nonnegative().default(30),
 
   // Canonical tweet projection used for read-only payload hydration.
   TWEET_CLICKHOUSE_URL: z.string().default('http://localhost:18123'),
@@ -141,6 +144,7 @@ export const appConfig: AppConfig = {
       optimizeAfterRows: env.LANCEDB_OPTIMIZE_AFTER_ROWS,
       optimizeAfterMutations: env.LANCEDB_OPTIMIZE_AFTER_MUTATIONS,
       optimizeRetainHours: env.LANCEDB_OPTIMIZE_RETAIN_HOURS,
+      optimizeMinFreeGiB: env.LANCEDB_OPTIMIZE_MIN_FREE_GIB,
     },
     tweetClickhouse: {
       url: env.TWEET_CLICKHOUSE_URL,

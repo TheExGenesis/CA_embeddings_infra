@@ -6,6 +6,7 @@ import * as lancedb from '@lancedb/lancedb';
 import { Index, makeArrowTable } from '@lancedb/lancedb';
 import { Field, FixedSizeList, Float16, Schema, Uint64 } from 'apache-arrow';
 import { LanceDbVectorStore } from '../src/stores/lancedb-vector-store';
+import { lanceDbOptimizeTotal } from '../src/observability/metrics';
 import type { DatabaseConfig } from '../src/types';
 
 const originalFetch = globalThis.fetch;
@@ -60,7 +61,8 @@ function config(uri: string): DatabaseConfig {
       scalarIndexRefreshAfterRows: 100_000,
       optimizeAfterRows: 100_000,
       optimizeAfterMutations: 20,
-      optimizeRetainHours: 24,
+      optimizeRetainHours: 1,
+      optimizeMinFreeGiB: 0,
     },
     tweetClickhouse: {
       url: 'http://canonical-clickhouse:8123',
@@ -285,6 +287,45 @@ describe('LanceDbVectorStore', () => {
     expect(remaining.every(version => version.version >= versionsBefore)).toBe(true);
     table.close();
     connection.close();
+  });
+
+  it('skips optimize when disk space is low and retries once there is room', async () => {
+    const uri = await createIndexedDatabase();
+    installClickHouseMock([]);
+    const skipped = async () => (await lanceDbOptimizeTotal.get()).values
+      .find(({ labels }) => labels.status === 'skipped_low_disk')?.value ?? 0;
+    const inspect = async () => {
+      const connection = await lancedb.connect(uri);
+      const table = await connection.openTable('vectors');
+      const unindexed = (await table.indexStats('vector_idx'))?.numUnindexedRows;
+      table.close();
+      connection.close();
+      return unindexed;
+    };
+    const insert = (store: LanceDbVectorStore, key: string) => store.insert([{
+      key,
+      vector: new Float32Array([0, 0, 1, 0, 0, 0, 0, 0]),
+    }]);
+    const storeConfig = config(uri);
+    storeConfig.lancedb!.optimizeAfterRows = 1;
+    storeConfig.lancedb!.optimizeMinFreeGiB = Number.MAX_SAFE_INTEGER;
+    const before = await skipped();
+    const store = new LanceDbVectorStore(storeConfig);
+    await store.initialize();
+    await insert(store, '513');
+    const internals = store as unknown as {
+      optimizePromise?: Promise<void>;
+      optimizeMinFreeGiB: number;
+    };
+    await internals.optimizePromise;
+    expect(await skipped()).toBe(before + 1);
+    expect(await inspect()).toBe(1);
+
+    internals.optimizeMinFreeGiB = 0.000001;
+    await insert(store, '514');
+    await store.close();
+    expect(await skipped()).toBe(before + 1);
+    expect(await inspect()).toBe(0);
   });
 
   it('refreshes only the id B-tree after the scalar threshold', async () => {
